@@ -1,7 +1,7 @@
 # @dsh-external/dsh-deep-research
 
 把 deep-research 流程做成 **DSH 扩展插件**（plugin，与 skill 体系分开），
-基于 **DSH 官方 workflow 引擎**（`ctx.workflows` / `@deepseek-ai/dsh-workflow-workerthread`）
+基于 **DSH 官方 workflow 引擎**（`ctx.workflowEngine` / `@deepseek-ai/dsh-workflow`）
 实现，按 **控制论 + 信息论** 设计——不是固定提示词流水线，而是**活的、自适应的研究闭环**。
 
 ## 理论 → 机制
@@ -48,7 +48,7 @@ node_modules 内的文件）；源码 checkout 在 node_modules 外直跑时也�
 （把 `<profile>` 换成 `tui` / `headless` / `web` 或自建 profile）：
 
 ```bash
-dsh plugin --profile <profile> add git+https://github.com/dsh-external/dsh-deep-research.git
+dsh plugin --profile <profile> add git+https://github.com/mqnu00/dsh-deep-research.git
 dsh --profile <profile>        # 重启生效：工具 deep_research 随 profile 注入
 ```
 
@@ -116,8 +116,29 @@ dsh plugin --profile <profile> remove @dsh-external/dsh-deep-research
 
 ## Profile 兼容性
 
-本插件运行时依赖 DSH 官方 workflow 引擎（`ctx.workflows`，peer：`@deepseek-ai/dsh-workflow`）。
-请把它安装进**提供 workflows provider 的 Profile**（如 tui/headless 组合）；若 Profile 未声明
-该 provider（如部分 Web Profile 组合），Loader 会保持 pending——此时请先在 DSH Hub 登记
-workflows provider 关系或改用提供该服务的组合。编译产物（`lib/types/index.js`）为官方
-0810 生产入口，Node 原生可加载。
+本插件运行时依赖 DSH 官方 workflow 引擎：服务名 **`ctx.workflowEngine`**，peer 为
+`@deepseek-ai/dsh-workflow`（**>= 0.2.0**）。0.2.0 起该服务已由旧名 `ctx.workflows` 改名，
+`@deepseek-ai/dsh-workflow-workerthread` 包不再存在——这是本 fork 相对上游的主要改动，
+已在 **dsh 0.2.2-rc.5 / node 24.22.1** 上验证。
+
+**容易卡住的一个点**：workflow 引擎（`@deepseek-ai/dsh-workflow-ptc`）在 Web profile 里默认只
+挂在 **agent 预设层**，profile 根上下文没有该服务；而 bundle 插入的插件行属于根上下文，于是
+Loader 会一直停在 `pending (waiting for service: workflowEngine)`，工具不出现。在你的 profile
+patch 里把该行在根层启用即可：
+
+```yaml
+# $DSH_HOME/profiles/<name>/cordis.patch.yml
+- id: workflow-ptc
+  name: "@deepseek-ai/dsh-workflow-ptc"
+  disabled: false
+```
+
+改完在 Web 插件页对这个 bundle 做一次开关（或重启 dsh）触发 Loader 重排，`deep_research`
+随 profile 注入。
+
+**另一个坑（pnpm hoisted profile）**：本插件只从宿主 import 一个符号 `defineTool`
+（`@deepseek-ai/dsh-tools`）。若 `$DSH_HOME/profiles/node_modules` 里残留着旧版 dsh 的
+`@deepseek-ai/dsh-*` 软链，插件会解析到旧副本。两个办法：清理该目录，或让插件目录内
+`node_modules/@deepseek-ai/{dsh-tools,dsh-workflow}` 指向正在运行的那份 dsh。
+
+编译产物（`lib/types/index.js`）为可直接加载的 ESM，无需构建步骤。
